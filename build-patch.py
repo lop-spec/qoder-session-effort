@@ -169,7 +169,7 @@ def main():
     orig_js_bytes = asar[data_offset + int(get_entry(header, "out/main/electronMain.js")["offset"]):][:get_entry(header, "out/main/electronMain.js")["size"]]
     js_text = orig_js_bytes.decode("utf-8")
 
-    for token in ("__seFs", "__sePath", "__SeAls", "__installQoderSessionEffort"):
+    for token in ("__seFs", "__sePath", "__SeAls", "__installQoderSessionEffort", "__installQoderPromptSlim", "__QPS_BASE_PROMPT", "__qpsTransformSessionOptions"):
         if token in js_text:
             raise RuntimeError(f"Token collision in bundle: {token}")
 
@@ -184,15 +184,35 @@ def main():
     if not d8n_var:
         raise RuntimeError("Cannot locate model preference handler registration function (d8n)")
 
+    qps_candidates = []
+    for m in re.finditer(r"let\s+([A-Za-z0-9_$]+)\s*=\s*class(?:\s+[A-Za-z0-9_$]+)?\s+extends\s+[A-Za-z0-9_$.]+\s*\{", js_text):
+        pre = js_text[max(0, m.start() - 300):m.start()]
+        if "qoderAgentService" not in pre:
+            continue
+        try:
+            brace_pos = m.end() - 1
+            body = js_text[brace_pos:match_brace_end(js_text, brace_pos)]
+        except RuntimeError:
+            continue
+        if "createSessionInternal(" in body and "wrapSdkQuery(" in body:
+            qps_candidates.append(m.group(1))
+    qps_names = sorted(set(qps_candidates))
+    if len(qps_names) != 1:
+        raise RuntimeError(f"Expected 1 QoderAgentService class var, found {qps_names}")
+    qps_var = qps_names[0]
+
     payload_path = os.path.join(PROJECT_DIR, "payload.js")
     with open(payload_path, encoding="utf-8") as pf:
         payload_src = pf.read()
+    prompt_slim_path = os.path.join(PROJECT_DIR, "prompt-slim.js")
+    with open(prompt_slim_path, encoding="utf-8") as pf:
+        prompt_slim_src = pf.read()
 
     call_src = (
         "\nimport * as __seFs from \"node:fs\";\n"
         "import * as __sePath from \"node:path\";\n"
         "import { AsyncLocalStorage as __SeAls } from \"node:async_hooks\";\n"
-        + payload_src + "\n"
+        + payload_src + "\n" + prompt_slim_src + "\n"
         ";(function(){try{__installQoderSessionEffort({"
         "fs:__seFs,path:__sePath,AlsClass:__SeAls,"
         f"ipcMain:{electron_names['ipcMain']},"
@@ -201,6 +221,9 @@ def main():
         f"chatSessionClass:{cls_var},"
         f"d8nRef:{{get:function(){{return {d8n_var};}},set:function(f){{{d8n_var}=f;}}}}"
         "});}catch(e){try{console.error('[sess-effort] top-level install error',e);}catch(_){}}})();\n"
+        + ";(function(){try{if(!__installQoderPromptSlim({qoderAgentServiceClassRef:{get:function(){return "
+        + qps_var
+        + ";}}}))console.error('[prompt-slim] install returned false');}catch(e){try{console.error('[prompt-slim] install error',e);}catch(_){}}})();\n"
     )
     new_js_bytes = orig_js_bytes + call_src.encode("utf-8")
 

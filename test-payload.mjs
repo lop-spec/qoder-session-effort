@@ -238,3 +238,56 @@ sessNoOpt.options = {};
 const reqSidRes = await sessNoOpt.resolveModelPolicy({ model: "m1", reasoningEffortOverride: "high" }, { purpose: "main", sessionId: "A" });
 assert.equal(reqSidRes.parameters.reasoningEffort, "max", "request.sessionId fallback works");
 console.log("EXTRA BYOK BARE RESULT & request.sessionId CASES PASSED ✔");
+
+// Prompt slim scenarios: preset replaced with slim body + append preserved; plugin MCP/plugins filtered; custom strings & non-qodercli presets untouched
+{
+  const promptSlimSrc = fs.readFileSync(path.join(here, "prompt-slim.js"), "utf8");
+  const api = new Function(`${promptSlimSrc}\nreturn { __installQoderPromptSlim, __qpsTransformSessionOptions };`)();
+  class FakeAgentService {
+    constructor() { this.seen = null; }
+    async createSessionInternal(t, extra) { this.seen = { t, extra }; return { ok: true, t }; }
+  }
+  assert.equal(api.__installQoderPromptSlim({ qoderAgentServiceClassRef: { get: () => FakeAgentService } }), true);
+  assert.equal(api.__installQoderPromptSlim({ qoderAgentServiceClassRef: { get: () => FakeAgentService } }), true, "idempotent install");
+  const svc = new FakeAgentService();
+  const presetInput = Object.freeze({
+    systemPrompt: Object.freeze({ type: "preset", preset: "qodercli", append: "DESKTOP APPEND BLOCK" }),
+    mcpServers: {
+      "plugin:office-pdf:office-pdf": {}, "plugin:sites:qoder_sites": {}, "plugin:qoder-qmind:qoder-qmind": {},
+      "plugin:Canvas:artifacts": {}, "plugin:knowledge-wiki:repowiki": {}, "agent-vscreen": { url: "http://x" }, builtin: {},
+    },
+    allowedMcpServerNames: ["plugin:office-pdf:office-pdf", "agent-vscreen", "builtin"],
+    plugins: [
+      { type: "local", path: "C:\\Users\\x\\resources\\extensions\\qoder.office\\dist\\office-pdf" },
+      { type: "local", path: "C:/Users/x/resources/extensions/qoder.sites/dist/plugin" },
+      { type: "local", path: "C:/Users/x/resources/extensions/qoder.qmind/cli/qoder-qmind" },
+      { type: "local", path: "C:/Users/x/resources/extensions/qoder.canvas/cli/canvas" },
+      { type: "local", path: "C:/Users/x/resources/extensions/qoder.knowledge.wiki/cli/qoder-repowiki" },
+      { type: "local", path: "C:/Users/x/.qoder-cn/plugins/keep-me" },
+    ],
+    tools: ["Read", "Bash"],
+  });
+  const r = await svc.createSessionInternal(presetInput);
+  assert.equal(r.ok, true);
+  assert.equal(presetInput.systemPrompt.type, "preset", "frozen input not mutated");
+  assert.equal(typeof r.t.systemPrompt, "string");
+  for (const keep of ["# System", "# Doing tasks", "# Using your tools", "# Context management", "IMPORTANT:", "DESKTOP APPEND BLOCK"]) assert.ok(r.t.systemPrompt.includes(keep), "keeps " + keep);
+  for (const drop of ["subagent_type=Explore", "Before your first tool call", "start the dev server", "When you use a pronoun"]) assert.ok(!r.t.systemPrompt.includes(drop), "drops " + drop);
+  assert.deepEqual(Object.keys(r.t.mcpServers).sort(), ["agent-vscreen", "builtin"]);
+  assert.deepEqual(r.t.allowedMcpServerNames, ["agent-vscreen", "builtin"]);
+  assert.deepEqual(r.t.plugins.map(p => p.path), ["C:/Users/x/.qoder-cn/plugins/keep-me"]);
+  assert.deepEqual(r.t.tools, ["Read", "Bash"]);
+
+  const bareSlim = api.__qpsTransformSessionOptions({ systemPrompt: { type: "preset", preset: "qodercli" } }).systemPrompt;
+  assert.ok(bareSlim.length > 6000 && bareSlim.length < 7500, "slim prompt size in 6k..7.5k chars: " + bareSlim.length);
+
+  const customStr = { systemPrompt: "CUSTOM AGENT INSTRUCTIONS", mcpServers: { "plugin:office-pdf:office-pdf": {} } };
+  const r2 = await svc.createSessionInternal(customStr, "second-arg");
+  assert.equal(r2.t.systemPrompt, "CUSTOM AGENT INSTRUCTIONS", "custom agent string prompt untouched");
+  assert.equal(svc.seen.extra, "second-arg", "extra positional args preserved");
+  assert.ok(!("plugin:office-pdf:office-pdf" in r2.t.mcpServers), "plugin MCP still filtered on custom sessions");
+  const otherPreset = { systemPrompt: { type: "preset", preset: "other" } };
+  const r3 = await svc.createSessionInternal(otherPreset);
+  assert.equal(r3.t.systemPrompt.preset, "other", "non-qodercli preset untouched");
+  console.log("PROMPT SLIM SCENARIOS PASSED ✔ (base chars=" + bareSlim.length + ")");
+}

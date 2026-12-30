@@ -92,7 +92,7 @@ def main():
         if cur_asar_sha == orig["asarSha256"] and cur_exe_sha == orig["exeSha256"]:
             return "官方原版（未打补丁）"
         if cur_asar_sha == patched["asarSha256"] and cur_exe_sha == patched["exeSha256"]:
-            return "已打「会话独立推理强度」补丁"
+            return "已打「会话强度 + 精简提示词」补丁"
         return "未知状态（文件哈希与原版和本补丁均不一致，可能是版本已升级或部分替换）"
 
     if args.action == "status":
