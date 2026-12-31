@@ -145,8 +145,14 @@ def main():
     args = ap.parse_args()
 
     ver_dir = os.path.join(DEFAULT_BASE, args.version)
-    asar_path = os.path.join(ver_dir, "resources", "app.asar")
-    exe_path = os.path.join(ver_dir, "Qoder CN.exe")
+    bdir = os.path.join(PROJECT_DIR, "backup", args.version)
+    b_asar_p = os.path.join(bdir, "app.asar")
+    b_exe_p = os.path.join(bdir, "Qoder CN.exe")
+    if os.path.exists(b_asar_p) and os.path.exists(b_exe_p):
+        asar_path, exe_path = b_asar_p, b_exe_p
+    else:
+        asar_path = os.path.join(ver_dir, "resources", "app.asar")
+        exe_path = os.path.join(ver_dir, "Qoder CN.exe")
 
     with open(asar_path, "rb") as f:
         asar = f.read()
@@ -201,6 +207,22 @@ def main():
         raise RuntimeError(f"Expected 1 QoderAgentService class var, found {qps_names}")
     qps_var = qps_names[0]
 
+    anchor_pos = js_text.find('async createRequest(e){if(e.mode==="fork"&&!e.forkSource)throw new Error("EXECUTION_FORK_SOURCE_MISSING")')
+    if anchor_pos < 0:
+        raise RuntimeError("Cannot locate iVr createRequest anchor")
+    prior_classes = list(re.finditer(r"\bclass\s+([A-Za-z0-9_$]+)\s*\{", js_text[:anchor_pos]))
+    rt_var = None
+    for m in reversed(prior_classes[-80:]):
+        try:
+            cend = match_brace_end(js_text, m.end() - 1)
+        except RuntimeError:
+            continue
+        if m.end() - 1 < anchor_pos < cend:
+            rt_var = m.group(1)
+            break
+    if not rt_var:
+        raise RuntimeError("Cannot locate innermost createRequest runtime class var")
+
     payload_path = os.path.join(PROJECT_DIR, "payload.js")
     with open(payload_path, encoding="utf-8") as pf:
         payload_src = pf.read()
@@ -221,9 +243,15 @@ def main():
         f"chatSessionClass:{cls_var},"
         f"d8nRef:{{get:function(){{return {d8n_var};}},set:function(f){{{d8n_var}=f;}}}}"
         "});}catch(e){try{console.error('[sess-effort] top-level install error',e);}catch(_){}}})();\n"
-        + ";(function(){try{if(!__installQoderPromptSlim({qoderAgentServiceClassRef:{get:function(){return "
-        + qps_var
-        + ";}}}))console.error('[prompt-slim] install returned false');}catch(e){try{console.error('[prompt-slim] install error',e);}catch(_){}}})();\n"
+        + (
+            ';(function(){try{if(!__installQoderPromptSlim({qoderAgentServiceClassRef:{get:function(){return '
+            + qps_var
+            + '}},createRequestRuntimeClassRef:{get:function(){return '
+            + rt_var
+            + '}},fs:__seFs,logPath:__sePath.join('
+            + electron_names['app']
+            + '.getPath("userData"),"prompt-slim.log")}))console.error("[prompt-slim] install returned false");}catch(e){try{console.error("[prompt-slim] install error",e);}catch(_){}}})();\n'
+        )
     )
     new_js_bytes = orig_js_bytes + call_src.encode("utf-8")
 

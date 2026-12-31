@@ -247,8 +247,17 @@ console.log("EXTRA BYOK BARE RESULT & request.sessionId CASES PASSED ✔");
     constructor() { this.seen = null; }
     async createSessionInternal(t, extra) { this.seen = { t, extra }; return { ok: true, t }; }
   }
-  assert.equal(api.__installQoderPromptSlim({ qoderAgentServiceClassRef: { get: () => FakeAgentService } }), true);
-  assert.equal(api.__installQoderPromptSlim({ qoderAgentServiceClassRef: { get: () => FakeAgentService } }), true, "idempotent install");
+  const logPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "qps-log-")), "prompt-slim-test.log");
+  class FakeRuntime {
+    async create(opts) { return { request: opts, isBasicChat: () => false, extraFlag: 7 }; }
+  }
+  const mkDeps = () => ({
+    qoderAgentServiceClassRef: { get: () => FakeAgentService },
+    createRequestRuntimeClassRef: { get: () => FakeRuntime },
+    fs, logPath,
+  });
+  assert.equal(api.__installQoderPromptSlim(mkDeps()), true);
+  assert.equal(api.__installQoderPromptSlim(mkDeps()), true, "idempotent install");
   const svc = new FakeAgentService();
   const presetInput = Object.freeze({
     systemPrompt: Object.freeze({ type: "preset", preset: "qodercli", append: "DESKTOP APPEND BLOCK" }),
@@ -289,5 +298,13 @@ console.log("EXTRA BYOK BARE RESULT & request.sessionId CASES PASSED ✔");
   const otherPreset = { systemPrompt: { type: "preset", preset: "other" } };
   const r3 = await svc.createSessionInternal(otherPreset);
   assert.equal(r3.t.systemPrompt.preset, "other", "non-qodercli preset untouched");
+  const rt = new FakeRuntime();
+  const rtOut = await rt.create(presetInput);
+  assert.equal(typeof rtOut.request.systemPrompt, "string", "iVr.create wrapper rewrites result.request.systemPrompt");
+  assert.ok(!("plugin:office-pdf:office-pdf" in rtOut.request.mcpServers), "iVr.create wrapper filters plugin mcpServers");
+  assert.equal(rtOut.extraFlag, 7, "sibling fields on create result preserved");
+  assert.equal(typeof rtOut.isBasicChat, "function", "function fields on create result preserved");
+  assert.ok(fs.existsSync(logPath) && fs.readFileSync(logPath, "utf8").includes("install wrappedCount=2"), "install log written with both wrappers");
+
   console.log("PROMPT SLIM SCENARIOS PASSED ✔ (base chars=" + bareSlim.length + ")");
 }

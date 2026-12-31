@@ -45,21 +45,47 @@ function __qpsTransformSessionOptions(t) {
   return changed ? out : t;
 }
 
+function __qpsSlimResultRequest(res) {
+  if (!res || typeof res !== "object" || !res.request || typeof res.request !== "object") return res;
+  var nextReq = __qpsTransformSessionOptions(res.request);
+  return nextReq === res.request ? res : Object.assign({}, res, { request: nextReq });
+}
+
 function __installQoderPromptSlim(deps) {
+  var wrappedCount = 0;
   try {
+    var depsFs = deps && deps.fs, logFile = deps && deps.logPath;
+    var log = function (msg) { try { if (depsFs && logFile) depsFs.appendFileSync(logFile, new Date().toISOString() + " " + msg + "\n", "utf8"); } catch (e) {} };
     var cls = deps && deps.qoderAgentServiceClassRef && deps.qoderAgentServiceClassRef.get();
     var proto = cls && cls.prototype;
     var orig = proto && proto.createSessionInternal;
-    if (typeof orig !== "function") return false;
-    if (orig.__qpsWrapped) return true;
-    var wrapped = function () {
-      var args = Array.prototype.slice.call(arguments);
-      try { args[0] = __qpsTransformSessionOptions(args[0]); } catch (e) {}
-      return orig.apply(this, args);
-    };
-    Object.defineProperty(wrapped, "__qpsWrapped", { value: true, enumerable: false });
-    proto.createSessionInternal = wrapped;
-    return true;
+    if (typeof orig === "function" && !orig.__qpsWrapped) {
+      var w1 = function () {
+        var args = Array.prototype.slice.call(arguments);
+        try { args[0] = __qpsTransformSessionOptions(args[0]); } catch (e) {}
+        return orig.apply(this, args);
+      };
+      Object.defineProperty(w1, "__qpsWrapped", { value: true, enumerable: false });
+      proto.createSessionInternal = w1;
+      wrappedCount++;
+    }
+    var rtCls = deps && deps.createRequestRuntimeClassRef && deps.createRequestRuntimeClassRef.get();
+    var rtProto = rtCls && rtCls.prototype;
+    var origCreate = rtProto && rtProto.create;
+    if (typeof origCreate === "function" && !origCreate.__qpsWrapped) {
+      var w2 = function () {
+        var out = origCreate.apply(this, arguments);
+        try {
+          if (out && typeof out.then === "function") return out.then(__qpsSlimResultRequest);
+          return __qpsSlimResultRequest(out);
+        } catch (e) { return out; }
+      };
+      Object.defineProperty(w2, "__qpsWrapped", { value: true, enumerable: false });
+      rtProto.create = w2;
+      wrappedCount++;
+    }
+    log("install wrappedCount=" + wrappedCount + " agentSvcCls=" + (cls && cls.name) + " runtimeCls=" + (rtCls && rtCls.name));
+    return wrappedCount > 0 || Boolean((orig && orig.__qpsWrapped) || (origCreate && origCreate.__qpsWrapped));
   } catch (e) {
     return false;
   }
