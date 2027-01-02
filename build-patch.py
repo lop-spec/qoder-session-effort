@@ -4,11 +4,41 @@ import json
 import os
 import re
 import struct
+import subprocess
 import time
 
 BLOCK_SIZE = 4194304
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_BASE = r"C:\Users\lop\AppData\Local\Programs\Qoder CN\.qoder-versions"
+LAUNCHER_STATE = r"C:\Users\lop\AppData\Local\Qoder CN\Qoder CN Launcher\state.ini"
+
+
+def default_version() -> str:
+    candidates = []
+    try:
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_Process -Filter \"Name='Qoder CN.exe'\" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.Contains('.qoder-versions') } | Select-Object -First 1 -ExpandProperty ExecutablePath)"],
+            capture_output=True, text=True, timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        m = re.search(r"\.qoder-versions\\([^\\]+)\\Qoder CN\.exe", r.stdout, re.I)
+        if m:
+            candidates.append(m.group(1))
+    except Exception:
+        pass
+    try:
+        with open(LAUNCHER_STATE, encoding="utf-8", errors="replace") as f:
+            m = re.search(r"(?m)^targetVersion\s*=\s*(\S+)", f.read())
+            if m:
+                candidates.append(m.group(1).strip())
+    except Exception:
+        pass
+    if os.path.isdir(DEFAULT_BASE):
+        dirs = [d for d in os.listdir(DEFAULT_BASE) if os.path.isdir(os.path.join(DEFAULT_BASE, d))]
+        candidates.extend(sorted(dirs, key=lambda s: [int(x) if x.isdigit() else 0 for x in s.split(".")], reverse=True))
+    for v in candidates:
+        if os.path.isdir(os.path.join(DEFAULT_BASE, v)):
+            return v
+    return "0.6.12"
 
 
 def sha256_hex(b: bytes) -> str:
@@ -141,7 +171,7 @@ def find_electron_imports(js: str) -> dict:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--version", default="0.6.12")
+    ap.add_argument("--version", default=default_version())
     args = ap.parse_args()
 
     ver_dir = os.path.join(DEFAULT_BASE, args.version)
@@ -272,12 +302,9 @@ def main():
     assert sha256_hex(v_hdr_bytes) == new_hdr_sha
     assert v_header["files"]["out"]["files"]["main"]["files"]["electronMain.js"]["offset"] == str(len(orig_data_region))
 
-    sample_paths = [
-        "package.json",
-        "out/main/electronMain.js",
-        "out/main/chunks/X6ARw2rb.js",
-        "out/preload/index.cjs",
-    ]
+    sample_paths = ["package.json", "out/main/electronMain.js", "out/preload/index.cjs"]
+    chunk_files = v_header["files"]["out"]["files"]["main"]["files"].get("chunks", {}).get("files", {})
+    sample_paths.extend("out/main/chunks/" + name for name in sorted(chunk_files)[:2])
     for p in sample_paths:
         e = get_entry(v_header, p)
         off = v_data_offset + int(e["offset"])

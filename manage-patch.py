@@ -2,6 +2,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -10,8 +11,37 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_VERSION_DIR = r"C:\Users\lop\AppData\Local\Programs\Qoder CN\.qoder-versions\0.6.12"
+VERSIONS_BASE = r"C:\Users\lop\AppData\Local\Programs\Qoder CN\.qoder-versions"
+LAUNCHER_STATE = r"C:\Users\lop\AppData\Local\Qoder CN\Qoder CN Launcher\state.ini"
 LAUNCHER_EXE = r"C:\Users\lop\AppData\Local\Qoder CN\Qoder CN Launcher\Qoder CN Launcher.exe"
+
+
+def default_version_dir() -> str:
+    candidates = []
+    try:
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_Process -Filter \"Name='Qoder CN.exe'\" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.Contains('.qoder-versions') } | Select-Object -First 1 -ExpandProperty ExecutablePath)"],
+            capture_output=True, text=True, timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        m = re.search(r"\.qoder-versions\\([^\\]+)\\Qoder CN\.exe", r.stdout, re.I)
+        if m:
+            candidates.append(m.group(1))
+    except Exception:
+        pass
+    try:
+        with open(LAUNCHER_STATE, encoding="utf-8", errors="replace") as f:
+            m = re.search(r"(?m)^targetVersion\s*=\s*(\S+)", f.read())
+            if m:
+                candidates.append(m.group(1).strip())
+    except Exception:
+        pass
+    if os.path.isdir(VERSIONS_BASE):
+        dirs = [d for d in os.listdir(VERSIONS_BASE) if os.path.isdir(os.path.join(VERSIONS_BASE, d))]
+        candidates.extend(sorted(dirs, key=lambda s: [int(x) if x.isdigit() else 0 for x in s.split(".")], reverse=True))
+    for v in candidates:
+        if os.path.isdir(os.path.join(VERSIONS_BASE, v)):
+            return os.path.join(VERSIONS_BASE, v)
+    return os.path.join(VERSIONS_BASE, "0.6.12")
 
 
 def sha256_file(path: str) -> str:
@@ -70,7 +100,7 @@ def main():
     args = ap.parse_args()
 
     manifest = load_manifest()
-    target_dir = args.target_dir or DEFAULT_VERSION_DIR
+    target_dir = args.target_dir or default_version_dir()
     asar_dst = os.path.join(target_dir, "resources", "app.asar")
     exe_dst = os.path.join(target_dir, "Qoder CN.exe")
     stage_asar = os.path.join(PROJECT_DIR, "stage", "app.asar")
