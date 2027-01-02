@@ -55,10 +55,10 @@ def sha256_file(path: str) -> str:
 def is_qoder_running() -> bool:
     r = subprocess.run(
         ["tasklist", "/FI", "IMAGENAME eq Qoder CN.exe", "/FO", "CSV", "/NH"],
-        capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
-    for line in r.stdout.splitlines():
-        if line.lower().startswith('"qoder cn.exe"'):
+    for line in (r.stdout or b"").splitlines():
+        if line.lower().startswith(b'"qoder cn.exe"'):
             return True
     return False
 
